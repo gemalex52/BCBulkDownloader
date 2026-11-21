@@ -522,8 +522,14 @@ export default function App() {
           setScanProgressCounts({ current: i + 1, total: items.length });
           setScanProgressText(`Inspecting release ${i + 1}/${items.length}: ${item.title}...`);
           let pushed = false;
+          let itemOrigin = origin;
+          if (item.url) {
+            try {
+              itemOrigin = new URL(item.url).origin;
+            } catch {}
+          }
           try {
-            const inspRes = await apiClient.inspectRelease(origin, artistName, item, artistBioPicUrl);
+            const inspRes = await apiClient.inspectRelease(itemOrigin, artistName, item, artistBioPicUrl);
             if (inspRes && inspRes.success && inspRes.release) {
               const defaultSel = inspRes.release.badgeType !== 'paid' && inspRes.release.badgeType !== 'preorder' && inspRes.release.badgeType !== 'no_digital';
               const rel = applyRetainedReleaseState(inspRes.release, defaultSel, prefMap, priorSession);
@@ -542,7 +548,7 @@ export default function App() {
               itemType: item.type || 'album',
               title: item.title || 'Release',
               artist: item.artist || artistName,
-              artistUrl: origin,
+              artistUrl: itemOrigin,
               url: item.url || item.href,
               artUrl: item.artUrl || '',
               artistBioPicUrl,
@@ -813,22 +819,6 @@ export default function App() {
   const buildQueueItemsForReleases = (releasesToRun: ScannedRelease[], session: SiteQueueSession | null): QueueItem[] => {
     const queueMap = session?.items || {};
     return releasesToRun.map((r) => {
-      const existing = queueMap[r.id];
-      if (existing) {
-        const targetScope = r.downloadScope || existing.downloadScope || settings.defaultDownloadScope || 'both';
-        const isComplete = isItemCompleteForScope(existing, targetScope);
-
-        return {
-          ...existing,
-          collectionUrl: r.collectionUrl || existing.collectionUrl,
-          downloadScope: targetScope,
-          stage: isComplete ? 'completed' : 'pending',
-          stageProgress: isComplete ? 100 : 0,
-          statusText: isComplete ? (existing.statusText || 'Completed') : (r.priceFormatted || 'Queued'),
-          error: undefined,
-        };
-      }
-
       const isPreorder = Boolean(r.isPreorder || r.badgeType === 'preorder');
       const isNoDigital = Boolean(r.isNoDigital || r.badgeType === 'no_digital');
       const isEmailEligible = !isPreorder && !isNoDigital && Boolean(r.requiresEmail || r.isNameYourPrice || r.badgeType === 'email');
@@ -837,6 +827,46 @@ export default function App() {
         (!r.freeDownloadPageUrl && !r.isFree && (r.minPrice || 0) > 0)
       ));
       const isDirectFree = !isPaid && !isPreorder && !isNoDigital && Boolean(r.freeDownloadPageUrl || r.isPurchased || r.badgeType === 'own' || (!isEmailEligible && (r.isFree || r.badgeType === 'free')));
+      const resolvedBadge = r.badgeType || (isNoDigital ? 'no_digital' : (isPreorder ? 'preorder' : (isPaid ? 'paid' : (isDirectFree ? 'free' : 'email'))));
+
+      const existing = queueMap[r.id];
+      if (existing) {
+        const targetScope = r.downloadScope || existing.downloadScope || settings.defaultDownloadScope || 'both';
+        const mergedExisting: QueueItem = {
+          ...existing,
+          title: r.title || existing.title,
+          artist: r.artist || existing.artist,
+          artUrl: r.artUrl || existing.artUrl,
+          artistBioPicUrl: r.artistBioPicUrl || existing.artistBioPicUrl,
+          extraImages: r.extraImages || existing.extraImages,
+          extraPhotos: r.extraPhotos || existing.extraPhotos,
+          releaseDate: r.releaseDate || existing.releaseDate,
+          isoDate: r.isoDate || existing.isoDate,
+          isFree: r.isFree,
+          isNameYourPrice: r.isNameYourPrice,
+          isPurchased: r.isPurchased,
+          isPaid,
+          isPreorder,
+          isNoDigital,
+          badgeType: resolvedBadge,
+          minPrice: r.minPrice,
+          requiresEmail: r.requiresEmail,
+          freeDownloadPageUrl: r.freeDownloadPageUrl || existing.freeDownloadPageUrl,
+          collectionUrl: r.collectionUrl || existing.collectionUrl,
+          trackDigitalMode: r.trackDigitalMode ?? existing.trackDigitalMode,
+          downloadableTracks: r.downloadableTracks ?? existing.downloadableTracks,
+          downloadScope: targetScope,
+        };
+        const isComplete = isItemCompleteForScope(mergedExisting, targetScope);
+
+        return {
+          ...mergedExisting,
+          stage: isComplete ? 'completed' : 'pending',
+          stageProgress: isComplete ? 100 : 0,
+          statusText: isComplete ? (existing.statusText || 'Completed') : (r.priceFormatted || 'Queued'),
+          error: undefined,
+        };
+      }
 
       return {
         id: r.id,
@@ -861,6 +891,8 @@ export default function App() {
         badgeType: r.badgeType || (isNoDigital ? 'no_digital' : (isPreorder ? 'preorder' : (isPaid ? 'paid' : (isDirectFree ? 'free' : 'email')))),
         minPrice: r.minPrice,
         requiresEmail: r.requiresEmail,
+        trackDigitalMode: r.trackDigitalMode,
+        downloadableTracks: r.downloadableTracks,
         stage: 'pending',
         stageProgress: 0,
         statusText: r.priceFormatted || (isNoDigital ? 'No Digital' : (isPreorder ? 'Pre-order' : 'Pending')),
@@ -1441,11 +1473,14 @@ export default function App() {
       const initialCandidates: Array<{ qItem: QueueItem; desc: ReturnType<typeof getItemDescriptor> }> = [];
       for (const cand of itemsToProcess) {
         const desc = getItemDescriptor(cand);
+        const relCand = releases.find((r) => r.id === cand.id);
         if (
           desc.shouldDownloadAudio &&
           !desc.isPreorder &&
           !desc.isPaidOnly &&
           !desc.downloadPageUrl &&
+          !cand.trackDigitalMode &&
+          !relCand?.trackDigitalMode &&
           (desc.isEmailEligible || desc.isOwned)
         ) {
           initialCandidates.push({ qItem: cand, desc });
@@ -1795,6 +1830,137 @@ export default function App() {
               undefined,
               78
             );
+          } else if (rel.trackDigitalMode || qItem.trackDigitalMode) {
+            // Album has no full digital archive, so download individual eligible Free/Email/Own tracks
+            const allTracks = rel.downloadableTracks || qItem.downloadableTracks || [];
+            const eligibleTracks = allTracks.filter(
+              (t: any) => t && (t.badgeType === 'free' || t.badgeType === 'email' || t.badgeType === 'own')
+            );
+            if (eligibleTracks.length === 0) {
+              audioError = 'No free, email, or owned individual tracks found on this release.';
+            } else {
+              let trackOkCount = 0;
+              const trackErrs: string[] = [];
+              const totalAlbumTracks = allTracks.length || eligibleTracks.length;
+              const itemOrigin = qItem.url.startsWith('http')
+                ? new URL(qItem.url).origin
+                : (url.startsWith('http') ? new URL(url).origin : `https://${currentHostname}`);
+
+              for (let tIdx = 0; tIdx < eligibleTracks.length; tIdx++) {
+                if (isCancelledRef.current) break;
+                const tr = eligibleTracks[tIdx];
+                const trBasePct = 60 + Math.round((tIdx / eligibleTracks.length) * 24);
+                logAndSyncForItem(
+                  qItem.id,
+                  'resolving_stat',
+                  `Track ${tIdx + 1}/${eligibleTracks.length}: Resolving "${tr.title}"...`,
+                  undefined,
+                  trBasePct
+                );
+                try {
+                  let trPageUrl = tr.freeDownloadPageUrl || '';
+                  if (!trPageUrl && tr.badgeType === 'own' && apiClient.isExtension) {
+                    const colData = await apiClient.findCollectionDownload({
+                      albumUrl: tr.url,
+                      itemId: tr.trackId,
+                      title: tr.title,
+                      artist: effectiveArtist,
+                      collectionUrl: rel.collectionUrl || qItem.collectionUrl,
+                    });
+                    if (colData?.found && colData.downloadPageUrl) trPageUrl = colData.downloadPageUrl;
+                  }
+                  if (!trPageUrl && tr.badgeType === 'email') {
+                    if (!hasGasWatchdog) {
+                      trackErrs.push(`${tr.title}: GAS webhook needed for email track`);
+                      continue;
+                    }
+                    const clockSkewSec = Math.max(0, settings.gasClockSkewSeconds ?? 5);
+                    const sinceEpoch = Math.max(0, Math.floor(Date.now() / 1000) - clockSkewSec);
+                    const trigData = await apiClient.triggerEmailDownload(
+                      itemOrigin,
+                      selectedFormat,
+                      tr.trackId,
+                      'track',
+                      settings.fallbackEmail || 'listener@example.com',
+                      tr.url
+                    );
+                    if (!trigData || (!trigData.ok && !trigData.success)) {
+                      trackErrs.push(`${tr.title}: email dispatch failed`);
+                      continue;
+                    }
+                    const maxCycles = Math.max(3, settings.gasMaxPollCycles || 18);
+                    for (let c = 1; c <= maxCycles; c++) {
+                      if (isCancelledRef.current) break;
+                      await sleep(5000);
+                      const gasResp = await apiClient.checkGasWebhookBatch({
+                        webhookUrl: settings.gasWebhookUrl.trim(),
+                        secret: settings.gasSecret.trim(),
+                        since: sinceEpoch,
+                        timeoutSeconds: settings.gasMailCheckTimeoutSeconds || 90,
+                        items: [{ title: tr.title, id: tr.trackId }],
+                      });
+                      const hit = Array.isArray(gasResp?.results)
+                        ? gasResp.results.find((r: any) => r?.found && r?.downloadPageUrl)
+                        : null;
+                      if (hit?.downloadPageUrl) {
+                        trPageUrl = hit.downloadPageUrl;
+                        break;
+                      }
+                    }
+                  }
+                  if (!trPageUrl) {
+                    trackErrs.push(`${tr.title}: download link unavailable`);
+                    continue;
+                  }
+
+                  const trResolve = await apiClient.resolveDownload({
+                    albumUrl: tr.url,
+                    releaseId: `${qItem.id}-trk-${tr.trackNum}`,
+                    itemId: tr.trackId,
+                    expectedItemId: tr.trackId,
+                    itemType: 'track',
+                    format: selectedFormat,
+                    email: settings.fallbackEmail,
+                    downloadPageUrl: trPageUrl,
+                    release: { ...qItem, itemId: tr.trackId, itemType: 'track', url: tr.url, title: tr.title },
+                  });
+                  if (!trResolve?.success || !trResolve.downloadUrl) {
+                    trackErrs.push(`${tr.title}: ${trResolve?.error || 'resolve failed'}`);
+                    continue;
+                  }
+
+                  const trackFilename = formatFilenameBySchema(
+                    settings.namingSchema,
+                    {
+                      artist: effectiveArtist,
+                      album: effectiveAlbum,
+                      title: tr.title,
+                      trackNum: tr.trackNum,
+                      totalTracks: totalAlbumTracks,
+                      date: qItem.isoDate || qItem.releaseDate,
+                      year: qItem.isoDate?.slice(0, 4) || qItem.releaseDate?.slice(-4),
+                      format: selectedFormat,
+                      type: 'track',
+                      isArchive: false,
+                    },
+                    { allowSubfolders: false }
+                  );
+                  await apiClient.downloadAudioFile(trResolve.downloadUrl, trackFilename, {
+                    itemId: tr.trackId,
+                    releaseId: qItem.id,
+                  });
+                  trackOkCount++;
+                  successfulDownloadsCount++;
+                  await sleep(500);
+                } catch (trErr: any) {
+                  trackErrs.push(`${tr.title}: ${trErr?.message || 'error'}`);
+                }
+              }
+              audioSuccess = trackOkCount > 0;
+              if (trackErrs.length > 0) {
+                audioError = trackErrs.slice(0, 2).join('; ');
+              }
+            }
           } else if (!downloadPageUrl && isEmailEligible) {
             // Trigger Bandcamp email dispatch asynchronously and mark item as pending mail lookup!
             const clockSkewSec = Math.max(0, settings.gasClockSkewSeconds ?? 5);
@@ -2217,6 +2383,96 @@ export default function App() {
     );
   };
 
+  // Re-inspect ONLY currently selected releases without doing a full catalog crawl
+  const handleRescanSelected = async () => {
+    const targets = releases.filter((r) => r.selected);
+    if (isScanning || isDownloading || targets.length === 0) return;
+
+    setIsScanning(true);
+    setScanProgressCounts({ current: 0, total: targets.length });
+    setScanProgressText(`Re-scanning ${targets.length} selected release${targets.length === 1 ? '' : 's'}...`);
+
+    let workingReleases = [...releases];
+    let updatedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        setScanProgressCounts({ current: i + 1, total: targets.length });
+        setScanProgressText(`Re-scanning ${i + 1}/${targets.length}: ${target.title}...`);
+
+        let origin = target.artistUrl || '';
+        if (!origin && target.url) {
+          try {
+            origin = new URL(target.url).origin;
+          } catch {}
+        }
+
+        const itemPayload = {
+          id: target.id,
+          itemId: target.itemId,
+          url: target.url,
+          title: target.title,
+          artUrl: target.artUrl,
+          artist: target.artist,
+          type: target.itemType,
+        };
+
+        try {
+          const inspRes = await apiClient.inspectRelease(
+            origin,
+            target.artist,
+            itemPayload,
+            target.artistBioPicUrl
+          );
+          if (inspRes && inspRes.success && inspRes.release) {
+            const fresh: ScannedRelease = inspRes.release;
+            const merged: ScannedRelease = {
+              ...fresh,
+              selected: true,
+              downloadScope: target.downloadScope || fresh.downloadScope,
+              audioDownloaded: Boolean(target.audioDownloaded),
+              infoZipDownloaded: Boolean(target.infoZipDownloaded),
+            };
+            workingReleases = workingReleases.map((r) => (r.id === target.id ? merged : r));
+            setReleases(workingReleases);
+            updatedCount++;
+          } else {
+            failedCount++;
+          }
+        } catch (itemErr) {
+          console.warn(`Failed re-scanning selected release "${target.title}":`, itemErr);
+          failedCount++;
+        }
+
+        if (targets.length > 10 && i < targets.length - 1) {
+          await sleep(85);
+        }
+      }
+
+      setReleases(workingReleases);
+      setScanMeta({
+        source: isExtension ? 'extension_live_crawl' : 'live_crawl',
+        timestamp: new Date().toLocaleTimeString(),
+      });
+      saveToLocalCache(
+        url,
+        workingReleases[0]?.artist || targets[0]?.artist || 'Artist',
+        workingReleases
+      );
+      const failedSuffix = failedCount > 0 ? ` (${failedCount} failed)` : '';
+      setScanProgressText(
+        `Re-scanned ${updatedCount}/${targets.length} selected release${targets.length === 1 ? '' : 's'}${failedSuffix}.`
+      );
+    } catch (err: any) {
+      console.error('Re-scan selected error:', err);
+      setScanProgressText(`Re-scan failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
   // Download Single Release
   const handleDownloadSingle = async (release: ScannedRelease) => {
     debugLog('pipeline', `handleDownloadSingle clicked for "${release.title}".`);
@@ -2419,6 +2675,7 @@ export default function App() {
               onToggleGroupSelect={handleToggleGroupSelect}
               onToggleDisplayed={handleToggleDisplayed}
               onOpenScanList={() => setIsScanListOpen(true)}
+              onRescanSelected={handleRescanSelected}
               isScanning={isScanning}
               scanProgressText={scanProgressText}
               scanCurrentCount={scanProgressCounts.current}

@@ -19,6 +19,7 @@ import {
   FileText,
   FolderArchive,
   ClipboardList,
+  RefreshCw,
 } from 'lucide-react';
 
 interface ReleaseCatalogProps {
@@ -36,6 +37,7 @@ interface ReleaseCatalogProps {
   onToggleGroupSelect?: (group: 'both' | 'audio' | 'info' | 'failed' | 'none') => void;
   onToggleDisplayed?: (displayedIds: string[]) => void;
   onOpenScanList?: () => void;
+  onRescanSelected?: () => void;
   isScanning?: boolean;
   scanProgressText?: string;
   scanCurrentCount?: number;
@@ -46,7 +48,7 @@ export function getReleaseBadgeInfo(r: ScannedRelease) {
   if (r.isPurchased || r.badgeType === 'own') {
     return {
       type: 'own' as const,
-      label: 'Own',
+      label: r.trackDigitalMode ? (r.priceFormatted || 'Own (Tracks)') : 'Own',
       badgeClass: 'bg-purple-950/90 text-purple-300 border-purple-500/40',
       textClass: 'text-purple-400 font-semibold',
     };
@@ -90,7 +92,9 @@ export function getReleaseBadgeInfo(r: ScannedRelease) {
   // Strictly paid releases must never be converted to email
   if (r.badgeType === 'paid' || r.isPaid) {
     const cur = r.currency === 'EUR' ? '€' : (r.currency === 'USD' ? '$' : (r.currency === 'GBP' ? '£' : r.currency || '€'));
-    const label = r.minPrice > 0 ? `Paid (${cur}${r.minPrice})` : (r.priceFormatted || 'Paid');
+    const label = r.trackDigitalMode
+      ? (r.priceFormatted || 'Paid (Tracks)')
+      : (r.minPrice > 0 ? `Paid (${cur}${r.minPrice})` : (r.priceFormatted || 'Paid'));
     return {
       type: 'paid' as const,
       label,
@@ -105,7 +109,7 @@ export function getReleaseBadgeInfo(r: ScannedRelease) {
   if (isDirectFree) {
     return {
       type: 'free' as const,
-      label: 'Free',
+      label: r.trackDigitalMode ? (r.priceFormatted || 'Free (Tracks)') : 'Free',
       badgeClass: 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40',
       textClass: 'text-emerald-400 font-medium',
     };
@@ -113,7 +117,9 @@ export function getReleaseBadgeInfo(r: ScannedRelease) {
 
   if (isEmail) {
     const cur = r.currency === 'EUR' ? '€' : (r.currency === 'USD' ? '$' : (r.currency === 'GBP' ? '£' : r.currency || '€'));
-    const label = r.minPrice > 0 ? `Email (${cur}${r.minPrice})` : 'Email';
+    const label = r.trackDigitalMode
+      ? (r.priceFormatted || 'Email (Tracks)')
+      : (r.minPrice > 0 ? `Email (${cur}${r.minPrice})` : 'Email');
     return {
       type: 'email' as const,
       label,
@@ -177,6 +183,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
   onToggleGroupSelect,
   onToggleDisplayed,
   onOpenScanList,
+  onRescanSelected,
   isScanning,
   scanProgressText,
   scanCurrentCount = 0,
@@ -449,6 +456,23 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
               >
                 <ClipboardList className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Scan List</span>
+              </button>
+            )}
+
+            {onRescanSelected && (
+              <button
+                type="button"
+                onClick={onRescanSelected}
+                disabled={isScanning || selectedCount === 0}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-950/70 hover:bg-emerald-900/80 active:bg-emerald-950 text-emerald-300 border border-emerald-700/60 rounded-lg text-xs font-semibold transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                title={
+                  selectedCount === 0
+                    ? 'Select one or more releases to re-inspect'
+                    : `Re-inspect only the ${selectedCount} selected release${selectedCount === 1 ? '' : 's'} without a full catalog rescan`
+                }
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isScanning ? 'animate-spin' : ''}`} />
+                <span>Re-scan Selected ({selectedCount})</span>
               </button>
             )}
 
@@ -991,11 +1015,31 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
                   {/* Expanded Tracklist */}
                   {isExpanded && release.trackList && (
                     <div className="mt-3 pt-3 border-t border-slate-800/80 text-[11px] text-slate-300 font-mono space-y-1 max-h-36 overflow-y-auto">
-                      {release.trackList.map((trk, i) => (
-                        <div key={i} className="truncate text-slate-400 hover:text-slate-200">
-                          {trk}
-                        </div>
-                      ))}
+                      {release.trackList.map((trk, i) => {
+                        const trackMeta = release.downloadableTracks?.[i];
+                        return (
+                          <div key={i} className="flex items-center justify-between gap-2 text-slate-400 hover:text-slate-200">
+                            <span className="truncate">{trk}</span>
+                            {trackMeta && (
+                              <span
+                                className={`shrink-0 text-[9px] px-1.5 py-0.5 rounded border ${
+                                  trackMeta.badgeType === 'free'
+                                    ? 'text-emerald-300 border-emerald-500/30 bg-emerald-950/60'
+                                    : trackMeta.badgeType === 'email'
+                                    ? 'text-cyan-300 border-cyan-500/30 bg-cyan-950/60'
+                                    : trackMeta.badgeType === 'own'
+                                    ? 'text-purple-300 border-purple-500/30 bg-purple-950/60'
+                                    : trackMeta.badgeType === 'paid'
+                                    ? 'text-amber-300 border-amber-500/30 bg-amber-950/60'
+                                    : 'text-red-300 border-red-500/30 bg-red-950/60'
+                                }`}
+                              >
+                                {trackMeta.priceFormatted || trackMeta.badgeType}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

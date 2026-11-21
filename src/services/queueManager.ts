@@ -188,10 +188,13 @@ export function initSiteSession(
         !rel.isPurchased &&
         (rel.badgeType === 'paid' || (!rel.freeDownloadPageUrl && !rel.isFree && (rel.minPrice || 0) > 0))
       ),
+      isPreorder: Boolean(rel.isPreorder || rel.badgeType === 'preorder'),
       isNoDigital: Boolean(rel.isNoDigital || rel.badgeType === 'no_digital'),
       badgeType: rel.badgeType || (rel.isPurchased ? 'own' : ((rel.isNoDigital) ? 'no_digital' : ((rel.requiresEmail || rel.isNameYourPrice) ? 'email' : ((rel.minPrice || 0) > 0 && !rel.isFree && !rel.freeDownloadPageUrl ? 'paid' : 'free')))),
       minPrice: rel.minPrice,
       requiresEmail: rel.requiresEmail,
+      trackDigitalMode: rel.trackDigitalMode,
+      downloadableTracks: rel.downloadableTracks,
       stage: prev ? prev.stage : 'pending',
       stageProgress: prev ? (prev.stageProgress ?? getStageDefaultProgress(prev.stage)) : 0,
       statusText: prev ? prev.statusText : (rel.priceFormatted || 'Pending'),

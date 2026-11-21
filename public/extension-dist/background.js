@@ -240,8 +240,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const subHtml = await res.text();
         const tralbum = typeof extractBandcampTralbum === 'function' ? extractBandcampTralbum(subHtml) : null;
-        const parsed = typeof parseReleasePageData === 'function'
-          ? parseReleasePageData(subHtml, tralbum, item, origin, artistName, globalBioUrl)
+        const releaseUrl = res.url || item.url;
+        const releaseOrigin = typeof resolveReleaseOrigin === 'function'
+          ? resolveReleaseOrigin(subHtml, tralbum, releaseUrl, origin)
+          : (() => {
+              try { return new URL(releaseUrl).origin; } catch (e) { return origin; }
+            })();
+        let parsed = typeof parseReleasePageData === 'function'
+          ? parseReleasePageData(subHtml, tralbum, item, releaseOrigin, artistName, globalBioUrl)
           : {
               releaseTitle: item.title || 'Release',
               artist: artistName,
@@ -266,6 +272,50 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               tagsMatches: []
             };
 
+        let trackDigitalMode = false;
+        let downloadableTracks = undefined;
+        if (
+          parsed.badgeType === 'no_digital' &&
+          (item.type === 'album' || String(item.url || '').includes('/album/')) &&
+          typeof inspectAlbumTracksFallback === 'function'
+        ) {
+          const trackFallback = await inspectAlbumTracksFallback({
+            subHtml,
+            tralbum,
+            origin: releaseOrigin,
+            releaseUrl,
+            artistName,
+            globalBioUrl,
+            fetchHtml: async (trackUrl) => {
+              try {
+                const trRes = await fetchWithRetry(trackUrl, {
+                  credentials: 'include',
+                  headers: { 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*' }
+                }, 2);
+                return trRes && trRes.ok ? await trRes.text() : null;
+              } catch (e) {
+                return null;
+              }
+            }
+          });
+          if (trackFallback && trackFallback.hasDownloadableTracks) {
+            trackDigitalMode = true;
+            downloadableTracks = trackFallback.tracks;
+            parsed = {
+              ...parsed,
+              badgeType: trackFallback.badgeType,
+              isFree: trackFallback.isFree,
+              isNyp: trackFallback.isNyp,
+              isPaid: trackFallback.isPaid,
+              isPurchased: trackFallback.isPurchased,
+              isNoDigital: trackFallback.isNoDigital,
+              requireEmail: trackFallback.requireEmail,
+              minPrice: trackFallback.minPrice,
+              priceFormatted: trackFallback.priceFormatted,
+            };
+          }
+        }
+
         sendResponse({
           success: true,
           release: {
@@ -274,7 +324,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             itemType: item.type || 'album',
             title: parsed.releaseTitle,
             artist: parsed.artist,
-            artistUrl: origin,
+            artistUrl: releaseOrigin,
             url: item.url,
             artUrl: parsed.artUrl,
             artistBioPicUrl: parsed.artistBioPicUrl,
@@ -304,6 +354,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             tags: parsed.tagsMatches,
             audioQuality: parsed.audioQuality,
             isHiRes: parsed.isHiRes,
+            trackDigitalMode,
+            downloadableTracks,
             selected: parsed.badgeType !== 'paid' && parsed.badgeType !== 'preorder' && parsed.badgeType !== 'no_digital',
           }
         });

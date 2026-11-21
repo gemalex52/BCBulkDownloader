@@ -13,6 +13,25 @@ export interface ExtraPhotoItem {
   title?: string;
 }
 
+export interface TrackFallbackEntry {
+  trackNum: number;
+  trackId: number;
+  title: string;
+  url: string;
+  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
+  isFree: boolean;
+  isEmail: boolean;
+  isPaid: boolean;
+  isPurchased: boolean;
+  minPrice: number;
+  currency?: string;
+  priceFormatted?: string;
+  freeDownloadPageUrl?: string;
+  requiresEmail?: boolean;
+  audioQuality?: string;
+  isHiRes?: boolean;
+}
+
 export interface ScannedRelease {
   id: string;
   itemId: number;
@@ -51,6 +70,8 @@ export interface ScannedRelease {
   tags?: string[];
   audioQuality?: string;
   isHiRes?: boolean;
+  trackDigitalMode?: boolean;
+  downloadableTracks?: TrackFallbackEntry[];
   selected?: boolean;
   audioDownloaded?: boolean;
   infoZipDownloaded?: boolean;
@@ -136,6 +157,8 @@ export interface QueueItem {
   badgeType?: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
   minPrice?: number;
   requiresEmail: boolean;
+  trackDigitalMode?: boolean;
+  downloadableTracks?: TrackFallbackEntry[];
   stage: QueueItemStage;
   stageProgress: number; // 0 to 100
   statusText: string;

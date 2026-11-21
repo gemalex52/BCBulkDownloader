@@ -32,14 +32,17 @@ var BandcampCore = (() => {
     extractExtraPhotosWithTitles: () => extractExtraPhotosWithTitles,
     extractImageNumericId: () => extractImageNumericId,
     extractPagedataBlob: () => extractPagedataBlob,
+    extractTrackCandidatesForNoDigitalAlbum: () => extractTrackCandidatesForNoDigitalAlbum,
     formatDateToDotString: () => formatDateToDotString,
     formatFilenameBySchema: () => formatFilenameBySchema,
     getCompanionInfoZipName: () => getCompanionInfoZipName,
+    inspectAlbumTracksFallback: () => inspectAlbumTracksFallback,
     isDebugLogging: () => isDebugLogging,
     matchCollectionDownloadUrl: () => matchCollectionDownloadUrl,
     matchCollectionDownloadUrlFromHtml: () => matchCollectionDownloadUrlFromHtml,
     parseReleasePageData: () => parseReleasePageData,
     resolveBandcampDownload: () => resolveBandcampDownload,
+    resolveReleaseOrigin: () => resolveReleaseOrigin,
     setDebugLogging: () => setDebugLogging
   });
   var BANDCAMP_FETCH_HEADERS = {
@@ -577,11 +580,12 @@ var BandcampCore = (() => {
     const minPrice = current?.minimum_price != null ? current.minimum_price : 0;
     const isSetPrice = Boolean(current?.is_set_price);
     const rawFreeDlPage = tralbum?.freeDownloadPage || null;
+    const isFullPageHtml = /class=["'][^"']*tralbumCommands[^"']*["']|<li[^>]*class=["'][^"']*buyItem[^"']*["']|band-name-location|name-section|trackView/i.test(subHtml);
     const cmdScanHtml = subHtml.replace(/<li[^>]*class=["'][^"']*buyFullDiscography[^"']*["'][^>]*>(?:(?!<li\b)[\s\S])*?<\/li>/gi, "").replace(/<(?:li|div)[^>]*id=["']buyFullDiscography["'][^>]*>(?:(?!<(?:li|div)\b)[\s\S])*?<\/(?:li|div)>/gi, "");
     const tralbumCmdsMatch = cmdScanHtml.match(
       /<ul[^>]*class=["'][^"']*tralbumCommands[^"']*["'][^>]*>([\s\S]*?)(?=<div\b[^>]*(?:id=["']trackInfo|class=["'][^"']*tralbum-(?:about|credits))|<table\b|$)/i
     );
-    const cmdsScopeHtml = tralbumCmdsMatch ? tralbumCmdsMatch[1] : cmdScanHtml;
+    const cmdsScopeHtml = tralbumCmdsMatch ? tralbumCmdsMatch[1] : isFullPageHtml ? "" : cmdScanHtml;
     const digitalBuyMatch = cmdsScopeHtml.match(
       /<li\b([^>]*class=["'][^"']*(?:\bbuyItem\b[^"']*\bdigital\b|\bdigital\b[^"']*\bbuyItem\b|buyItemDigital)[^"']*["'][^>]*)>([\s\S]*?)<\/li>/i
     );
@@ -612,25 +616,46 @@ var BandcampCore = (() => {
     const hasFreeDownloadButton = Boolean(
       digitalBlockLinks.some((l) => isFreeButtonLabel(l.text)) || digitalBuyBlock && /<(?:button|a)\b[^>]*>[\s\S]{0,200}?\bfree\s+download\b[\s\S]{0,200}?<\/(?:button|a)>/i.test(digitalBuyBlock) || scopedCmdLinks.some((l) => isFreeButtonLabel(l.text))
     );
+    const hasNypText = Boolean(
+      digitalBuyBlock && (/name\s+your\s+price/i.test(digitalBuyBlock) || /buyItemNyp/i.test(digitalBuyBlock))
+    );
+    const digitalBlockHasAction = Boolean(
+      digitalBlockLinks.some((l) => isDigitalActionLabel(l.text) || /buy\s+digital|pre-?order\s+digital|free\s+download|download/i.test(l.text)) || hasNypText || digitalBuyBlock && /<(?:button|a)\b[^>]*>[\s\S]{0,200}?\b(?:free\s+download|buy\s+digital|pre-?order\s+digital)\b[\s\S]{0,200}?<\/(?:button|a)>/i.test(digitalBuyBlock)
+    );
+    const hasExplicitUnavailableDigitalBlock = Boolean(
+      digitalBuyBlock && !digitalBlockHasAction && /\b(?:not\s+available|unavailable|streaming\s+only|no\s+digital|physical\s+only)\b/i.test(
+        cleanHtmlText(digitalBuyBlock.replace(/<[^>]+>/g, " "))
+      )
+    );
     const isSubscriberOnlyDigitalBlock = Boolean(
-      digitalBuyBlock && /\bsubscrib/i.test(digitalBuyBlock) && !digitalBlockLinks.some((l) => isDigitalActionLabel(l.text)) && !/\bname\s+your\s+price\b/i.test(digitalBuyBlock)
+      digitalBuyBlock && /\bsubscrib/i.test(digitalBuyBlock) && !digitalBlockLinks.some((l) => isDigitalActionLabel(l.text)) && !hasNypText
     );
     const hasExplicitNoDigitalFlag = tralbum?.has_digital_download === false || current?.has_digital_download === false;
-    const isFullPageHtml = /class=["'][^"']*tralbumCommands[^"']*["']|<li[^>]*class=["'][^"']*buyItem[^"']*["']|band-name-location|name-section|trackView/i.test(subHtml);
+    const tracksArrForAudioCheck = Array.isArray(tralbum?.trackinfo) ? tralbum.trackinfo : [];
+    const hasAnyAudioOrDownloadableTrack = tracksArrForAudioCheck.some(
+      (t) => Boolean(t?.file) || Boolean(t?.is_downloadable)
+    );
+    const hasNoAudioData = tralbum?.hasAudio === false && (tracksArrForAudioCheck.length === 0 || !hasAnyAudioOrDownloadableTrack);
+    const isDigitalPreorderHint = Boolean(
+      current?.is_preorder === true || current?.is_preorder === 1 || tralbum?.is_preorder === true || tralbum?.is_preorder === 1 || digitalBlockLinks.some((l) => /pre-?order\s+digital/i.test(l.text))
+    );
     const hasDigitalBuyBlock = Boolean(
-      digitalBuyBlock && !isSubscriberOnlyDigitalBlock || !tralbumCmdsMatch && /class=["'][^"']*buyItemDigital[^"']*["']/i.test(cmdScanHtml) && !isSubscriberOnlyDigitalBlock || scopedCmdLinks.some((l) => isDigitalActionLabel(l.text))
+      digitalBuyBlock && digitalBlockHasAction && !isSubscriberOnlyDigitalBlock && !hasExplicitUnavailableDigitalBlock || !tralbumCmdsMatch && !isFullPageHtml && /class=["'][^"']*buyItemDigital[^"']*["']/i.test(cmdScanHtml) && !isSubscriberOnlyDigitalBlock || scopedCmdLinks.some((l) => isDigitalActionLabel(l.text))
     );
     const hasDownloadDescId = Boolean(
       current?.download_desc_id != null && Number(current.download_desc_id) > 0
     );
-    const hasDigitalDownload = Boolean(
+    const digitalBlockPaidOnly = Boolean(
+      digitalBuyBlock && digitalBlockHasAction && !hasFreeDownloadButton && !hasNypText && minPrice > 0
+    );
+    const rawHasDigitalDownload = Boolean(
       isPurchased || !hasExplicitNoDigitalFlag && (hasDigitalBuyBlock || hasFreeDownloadButton || !isFullPageHtml && (hasDownloadDescId || Boolean(rawFreeDlPage) || current?.download_pref === 1 || current?.minimum_price != null && current.minimum_price > 0))
+    );
+    const hasDigitalDownload = Boolean(
+      isPurchased || rawHasDigitalDownload && (isDigitalPreorderHint || digitalBlockPaidOnly || !hasNoAudioData)
     );
     const hasFreeButton = Boolean(
       hasFreeDownloadButton || hasDigitalDownload && !digitalBuyBlock && current?.download_pref === 1 || hasDigitalDownload && digitalBuyBlock && current?.download_pref === 1 && minPrice === 0
-    );
-    const hasNypText = Boolean(
-      digitalBuyBlock && (/name\s+your\s+price/i.test(digitalBuyBlock) || /buyItemNyp/i.test(digitalBuyBlock))
     );
     const isZeroEligible = hasDigitalDownload && (minPrice === 0 || hasFreeButton);
     const emailFlagSet = current?.require_email === 1 || current?.require_email_0 === 1;
@@ -832,9 +857,10 @@ Title        : ${releaseTitle}
       infoText += `From Album   : ${fromAlbumTitle}
 `;
     }
+    const effectiveReleaseOrigin = resolveReleaseOrigin(subHtml, tralbum, item.url, origin);
     infoText += `Bandcamp URL : ${item.url}
 `;
-    infoText += `Artist Page  : ${origin}
+    infoText += `Artist Page  : ${effectiveReleaseOrigin}
 
 `;
     if (trackListFormatted.length > 0) {
@@ -933,6 +959,230 @@ Downloaded with Bandcamp Free & NYP Bulk Downloader
       fromAlbumTitle,
       audioQuality,
       isHiRes
+    };
+  }
+  function resolveReleaseOrigin(subHtml, tralbum, itemUrl, fallbackOrigin = "") {
+    const tryOrigin = (raw) => {
+      if (!raw || typeof raw !== "string") return "";
+      try {
+        const cleaned = cleanHtmlText(raw).trim();
+        if (!/^https?:\/\//i.test(cleaned)) return "";
+        return new URL(cleaned).origin;
+      } catch {
+        return "";
+      }
+    };
+    const fromItemUrl = tryOrigin(itemUrl);
+    if (fromItemUrl) return fromItemUrl;
+    const fromTralbum = tryOrigin(tralbum?.url);
+    if (fromTralbum) return fromTralbum;
+    if (subHtml) {
+      const ogMatch = subHtml.match(/<meta[^>]*property=["']og:url["'][^>]*content=["']([^"']+)["']/i) || subHtml.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:url["']/i);
+      const fromOg = tryOrigin(ogMatch?.[1]);
+      if (fromOg) return fromOg;
+      const canonicalMatch = subHtml.match(/<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/i) || subHtml.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["']canonical["']/i);
+      const fromCanonical = tryOrigin(canonicalMatch?.[1]);
+      if (fromCanonical) return fromCanonical;
+    }
+    return tryOrigin(fallbackOrigin) || fallbackOrigin || "";
+  }
+  function extractTrackCandidatesForNoDigitalAlbum(subHtml, tralbum, origin, releaseUrl) {
+    const effectiveOrigin = resolveReleaseOrigin(subHtml, tralbum, releaseUrl, origin);
+    if (!subHtml || !effectiveOrigin) return [];
+    const trackTableMatch = subHtml.match(/<table[^>]*id=["']track_table["'][^>]*>([\s\S]*?)<\/table>/i);
+    const trackTableHtml = trackTableMatch ? trackTableMatch[1] : "";
+    const hasDownloadColSignal = Boolean(
+      trackTableHtml && (/<td[^>]*class=["'][^"']*download-col[^"']*["'][^>]*>[\s\S]*?(?:<(?:a|button)\b[^>]*>|buy\s+track|free\s+download|download)/i.test(trackTableHtml) || /<div[^>]*class=["'][^"']*dl_link[^"']*["'][^>]*>[\s\S]*?<(?:a|button)\b/i.test(trackTableHtml))
+    );
+    const tracksArr = Array.isArray(tralbum?.trackinfo) ? tralbum.trackinfo : [];
+    const hasTralbumTrackSignal = tracksArr.some(
+      (t) => Boolean(t?.is_downloadable) || Boolean(t?.has_free_download)
+    );
+    if (!hasDownloadColSignal && !hasTralbumTrackSignal) {
+      return [];
+    }
+    const seenUrls = /* @__PURE__ */ new Set();
+    const candidates = [];
+    const addCandidate = (trackNum, trackId, title, rawHref) => {
+      if (!rawHref) return;
+      let absUrl = "";
+      try {
+        const u = new URL(rawHref.replace(/#.*$/, ""), effectiveOrigin);
+        if (!u.pathname.includes("/track/")) return;
+        absUrl = u.href;
+      } catch {
+        return;
+      }
+      const normKey = absUrl.toLowerCase();
+      if (seenUrls.has(normKey)) return;
+      seenUrls.add(normKey);
+      candidates.push({
+        trackNum,
+        trackId,
+        title: cleanHtmlText(title) || `Track ${trackNum}`,
+        url: absUrl
+      });
+    };
+    for (let idx = 0; idx < tracksArr.length; idx++) {
+      const t = tracksArr[idx];
+      if (t?.title_link) {
+        addCandidate(
+          Number(t.track_num || idx + 1),
+          Number(t.track_id || t.id || 0),
+          String(t.title || `Track ${idx + 1}`),
+          String(t.title_link)
+        );
+      }
+    }
+    if (trackTableHtml) {
+      const rowMatches = Array.from(trackTableHtml.matchAll(/<tr\b[^>]*class=["'][^"']*track_row_view[^"']*["'][^>]*>([\s\S]*?)<\/tr>/gi));
+      for (let idx = 0; idx < rowMatches.length; idx++) {
+        const rowHtml = rowMatches[idx][1] || "";
+        const linkMatch = rowHtml.match(/<a[^>]*href=["']([^"']*\/track\/[^"'#?]+(?:\?[^"']*)?)["'][^>]*>([\s\S]*?)<\/a>/i);
+        if (!linkMatch) continue;
+        const trackIdMatch = rowHtml.match(/rel=["']tracknum=(\d+)["']/i) || rowHtml.match(/data-track-id=["'](\d+)["']/i);
+        const trackNum = trackIdMatch ? parseInt(trackIdMatch[1], 10) : idx + 1;
+        const trackTitle = cleanHtmlText((linkMatch[2] || "").replace(/<[^>]+>/g, " "));
+        addCandidate(trackNum, 0, trackTitle, linkMatch[1]);
+      }
+    }
+    return candidates.sort((a, b) => a.trackNum - b.trackNum);
+  }
+  async function inspectAlbumTracksFallback(params) {
+    const { subHtml, tralbum, origin, releaseUrl, artistName, globalBioUrl, fetchHtml, concurrency = 3 } = params;
+    const effectiveOrigin = resolveReleaseOrigin(subHtml, tralbum, releaseUrl, origin);
+    const candidates = extractTrackCandidatesForNoDigitalAlbum(subHtml, tralbum, effectiveOrigin, releaseUrl);
+    if (candidates.length === 0) return null;
+    const results = new Array(candidates.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < candidates.length) {
+        const idx = cursor++;
+        const cand = candidates[idx];
+        try {
+          const trackHtml = await fetchHtml(cand.url);
+          if (!trackHtml) {
+            results[idx] = {
+              trackNum: cand.trackNum,
+              trackId: cand.trackId,
+              title: cand.title,
+              url: cand.url,
+              badgeType: "no_digital",
+              isFree: false,
+              isEmail: false,
+              isPaid: false,
+              isPurchased: false,
+              minPrice: 0,
+              priceFormatted: "No Digital"
+            };
+            continue;
+          }
+          const trackTralbum = extractBandcampTralbum(trackHtml);
+          const parsed = parseReleasePageData(
+            trackHtml,
+            trackTralbum,
+            {
+              id: `track-${cand.trackId || idx + 1}`,
+              itemId: Number(trackTralbum?.current?.id || cand.trackId || 0),
+              url: cand.url,
+              title: cand.title,
+              artUrl: "",
+              type: "track"
+            },
+            effectiveOrigin,
+            artistName,
+            globalBioUrl
+          );
+          results[idx] = {
+            trackNum: cand.trackNum,
+            trackId: Number(trackTralbum?.current?.id || cand.trackId || 0),
+            title: parsed.releaseTitle || cand.title,
+            url: cand.url,
+            badgeType: parsed.badgeType,
+            isFree: parsed.isFree,
+            isEmail: parsed.badgeType === "email",
+            isPaid: parsed.isPaid,
+            isPurchased: parsed.isPurchased,
+            minPrice: parsed.minPrice,
+            currency: trackTralbum?.current?.currency || "EUR",
+            priceFormatted: parsed.priceFormatted,
+            freeDownloadPageUrl: parsed.freeDlPage || void 0,
+            requiresEmail: parsed.requireEmail,
+            audioQuality: parsed.audioQuality,
+            isHiRes: parsed.isHiRes
+          };
+        } catch {
+          results[idx] = {
+            trackNum: cand.trackNum,
+            trackId: cand.trackId,
+            title: cand.title,
+            url: cand.url,
+            badgeType: "no_digital",
+            isFree: false,
+            isEmail: false,
+            isPaid: false,
+            isPurchased: false,
+            minPrice: 0,
+            priceFormatted: "No Digital"
+          };
+        }
+      }
+    };
+    const workerCount = Math.min(Math.max(1, concurrency), candidates.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    const validTracks = results.filter(Boolean).sort((a, b) => a.trackNum - b.trackNum);
+    const downloadable = validTracks.filter((t) => t.badgeType !== "no_digital" && t.badgeType !== "preorder");
+    if (downloadable.length === 0) return null;
+    const ownTracks = downloadable.filter((t) => t.badgeType === "own");
+    const freeTracks = downloadable.filter((t) => t.badgeType === "free");
+    const emailTracks = downloadable.filter((t) => t.badgeType === "email");
+    const paidTracks = downloadable.filter((t) => t.badgeType === "paid");
+    const freeOrEmailOrOwn = [...ownTracks, ...freeTracks, ...emailTracks];
+    const cur = tralbum?.current?.currency || downloadable[0]?.currency || "EUR";
+    const curSymbol = cur === "EUR" ? "\u20AC" : cur === "USD" ? "$" : cur === "GBP" ? "\xA3" : cur;
+    let badgeType = "paid";
+    let isFree = false;
+    let isNyp = false;
+    let isPaid = false;
+    let isPurchased = false;
+    let requireEmail = false;
+    let minPrice = 0;
+    let priceFormatted = "Paid (Tracks)";
+    if (ownTracks.length === validTracks.length) {
+      badgeType = "own";
+      isPurchased = true;
+      isFree = true;
+      priceFormatted = "Own (Tracks)";
+    } else if (freeOrEmailOrOwn.length > 0 && emailTracks.length === 0 && freeTracks.length > 0) {
+      badgeType = "free";
+      isFree = true;
+      priceFormatted = paidTracks.length === 0 && freeOrEmailOrOwn.length === validTracks.length ? "Free (Tracks)" : `Free (${freeOrEmailOrOwn.length}/${validTracks.length} trk)`;
+    } else if (freeOrEmailOrOwn.length > 0) {
+      badgeType = "email";
+      isFree = true;
+      isNyp = true;
+      requireEmail = true;
+      priceFormatted = paidTracks.length === 0 && freeOrEmailOrOwn.length === validTracks.length ? "Email (Tracks)" : `Email (${freeOrEmailOrOwn.length}/${validTracks.length} trk)`;
+    } else {
+      badgeType = "paid";
+      isPaid = true;
+      const positivePrices = paidTracks.map((t) => t.minPrice).filter((p) => p > 0);
+      minPrice = positivePrices.length > 0 ? Math.min(...positivePrices) : 0;
+      priceFormatted = minPrice > 0 ? `Paid (Tracks ${curSymbol}${minPrice}+)` : "Paid (Tracks)";
+    }
+    return {
+      hasDownloadableTracks: true,
+      tracks: validTracks,
+      badgeType,
+      isFree,
+      isNyp,
+      isPaid,
+      isPurchased,
+      isNoDigital: false,
+      requireEmail,
+      minPrice,
+      currency: cur,
+      priceFormatted
     };
   }
   async function resolveBandcampDownload(downloadPageUrl, requestedFormat = "flac", expectedItemId) {

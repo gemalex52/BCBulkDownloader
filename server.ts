@@ -16,6 +16,8 @@ import {
   extractBandcampTralbum,
   extractArtistBioPicUrl,
   parseReleasePageData,
+  resolveReleaseOrigin,
+  inspectAlbumTracksFallback,
   resolveBandcampDownload,
   discoverCatalogItemsFromHtml,
 } from './src/services/bandcampCore';
@@ -144,7 +146,46 @@ async function inspectReleaseSubpage(
 
     const subHtml = await subRes.text();
     const tralbum = extractBandcampTralbum(subHtml);
-    const parsed = parseReleasePageData(subHtml, tralbum, item, origin, artistName, globalArtistBioPicUrl);
+    const releaseUrl = subRes.url || item.url;
+    const releaseOrigin = resolveReleaseOrigin(subHtml, tralbum, releaseUrl, origin);
+    let parsed = parseReleasePageData(subHtml, tralbum, item, releaseOrigin, artistName, globalArtistBioPicUrl);
+    let trackDigitalMode = false;
+    let downloadableTracks: any[] | undefined = undefined;
+
+    if (parsed.badgeType === 'no_digital' && item.type === 'album') {
+      const trackFallback = await inspectAlbumTracksFallback({
+        subHtml,
+        tralbum,
+        origin: releaseOrigin,
+        releaseUrl,
+        artistName,
+        globalBioUrl: globalArtistBioPicUrl,
+        fetchHtml: async (trackUrl) => {
+          try {
+            const trRes = await fetch(trackUrl, { headers: BANDCAMP_FETCH_HEADERS });
+            return trRes.ok ? await trRes.text() : null;
+          } catch {
+            return null;
+          }
+        },
+      });
+      if (trackFallback?.hasDownloadableTracks) {
+        trackDigitalMode = true;
+        downloadableTracks = trackFallback.tracks;
+        parsed = {
+          ...parsed,
+          badgeType: trackFallback.badgeType,
+          isFree: trackFallback.isFree,
+          isNyp: trackFallback.isNyp,
+          isPaid: trackFallback.isPaid,
+          isPurchased: trackFallback.isPurchased,
+          isNoDigital: trackFallback.isNoDigital,
+          requireEmail: trackFallback.requireEmail,
+          minPrice: trackFallback.minPrice,
+          priceFormatted: trackFallback.priceFormatted,
+        };
+      }
+    }
 
     return {
       id: item.id,
@@ -152,7 +193,7 @@ async function inspectReleaseSubpage(
       itemType: item.type,
       title: parsed.releaseTitle,
       artist: parsed.artist,
-      artistUrl: origin,
+      artistUrl: releaseOrigin,
       url: item.url,
       artUrl: parsed.artUrl,
       artistBioPicUrl: parsed.artistBioPicUrl,
@@ -181,6 +222,8 @@ async function inspectReleaseSubpage(
       tags: parsed.tagsMatches,
       audioQuality: parsed.audioQuality,
       isHiRes: parsed.isHiRes,
+      trackDigitalMode,
+      downloadableTracks,
       selected: parsed.badgeType !== 'paid' && parsed.badgeType !== 'preorder' && parsed.badgeType !== 'no_digital',
     };
   } catch (e: any) {
@@ -339,6 +382,34 @@ app.get('/api/bandcamp/scan-stream', async (req: Request, res: Response) => {
     }
     res.write(`data: ${JSON.stringify({ type: 'error', error: err.message, message: err.message })}\n\n`);
     res.end();
+  }
+});
+
+// Single-release inspection endpoint (used by Re-scan Selected in web server mode)
+app.post('/api/bandcamp/inspect-release', async (req: Request, res: Response) => {
+  try {
+    const { origin = '', artistName = 'Artist', item, globalBioUrl } = req.body || {};
+    if (!item || !item.url) {
+      return res.status(400).json({ success: false, error: 'Missing release item or URL' });
+    }
+    let resolvedOrigin = origin;
+    if (!resolvedOrigin) {
+      try {
+        resolvedOrigin = new URL(item.url).origin;
+      } catch {}
+    }
+    const normalizedItem = {
+      id: item.id || String(item.itemId || item.url),
+      itemId: Number(item.itemId) || 0,
+      url: item.url,
+      title: item.title || 'Release',
+      artUrl: item.artUrl || '',
+      type: (item.type === 'track' ? 'track' : 'album') as 'album' | 'track',
+    };
+    const release = await inspectReleaseSubpage(resolvedOrigin, artistName, normalizedItem, globalBioUrl);
+    return res.json({ success: true, release });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Inspect release failed' });
   }
 });
 
