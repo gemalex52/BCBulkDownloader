@@ -110,7 +110,7 @@ export const DownloadManager: React.FC<DownloadManagerProps> = ({
   const requiresEmailCount = selectedReleases.filter((r) => r.requiresEmail).length;
 
   const totalTracks = selectedReleases.reduce(
-    (acc, r) => acc + (r.isNoDigital || r.badgeType === 'no_digital' ? 0 : (r.trackCount || 0)),
+    (acc, r) => acc + (r.isNoDigital || r.badgeType === 'no_digital' || r.badgeType === 'listen_only' ? 0 : (r.trackCount || 0)),
     0
   );
   const estimatedSizeMb = Math.round(totalTracks * currentFormatObj.approxMbPerTrack);

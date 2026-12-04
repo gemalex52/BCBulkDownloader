@@ -18,7 +18,7 @@ export interface TrackFallbackEntry {
   trackId: number;
   title: string;
   url: string;
-  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
+  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only';
   isFree: boolean;
   isEmail: boolean;
   isPaid: boolean;
@@ -53,7 +53,7 @@ export interface ScannedRelease {
   isPaid?: boolean;
   isPreorder?: boolean;
   isNoDigital?: boolean;
-  badgeType?: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
+  badgeType?: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only';
   minPrice: number;
   currency: string;
   priceFormatted: string;
@@ -154,7 +154,7 @@ export interface QueueItem {
   isPaid?: boolean;
   isPreorder?: boolean;
   isNoDigital?: boolean;
-  badgeType?: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
+  badgeType?: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only';
   minPrice?: number;
   requiresEmail: boolean;
   trackDigitalMode?: boolean;

@@ -700,6 +700,12 @@ var BandcampCore = (() => {
     } else if (isFutureDate && (/\breleases\s+[A-Za-z]+\s+\d+/i.test(subHtml) || /pre-?order\s+digital/i.test(subHtml))) {
       isPreorder = true;
     }
+    const hasPlayableTrackStream = tracksArrForAudioCheck.some(
+      (t) => Boolean(t?.file && typeof t.file === "object" && Object.values(t.file).some(Boolean))
+    );
+    const trackTableForPlayCheck = subHtml.match(/<table[^>]*id=["']track_table["'][^>]*>([\s\S]*?)<\/table>/i)?.[1] || "";
+    const hasEnabledPlayStatusDiv = /<(?:div|a|button)\b[^>]*class=["'][^"']*\bplay_status\b(?![^"']*\bdisabled\b)[^"']*["']/i.test(trackTableForPlayCheck);
+    const noDigitalBadge = hasPlayableTrackStream || hasEnabledPlayStatusDiv ? "listen_only" : "no_digital";
     let isFree = false;
     let isNyp = false;
     let isPaid = false;
@@ -713,7 +719,7 @@ var BandcampCore = (() => {
       isPaid = false;
       isFree = false;
       isNyp = false;
-      badgeType = "no_digital";
+      badgeType = noDigitalBadge;
     } else if (isPreorder) {
       badgeType = "preorder";
       isPaid = true;
@@ -744,13 +750,15 @@ var BandcampCore = (() => {
     } else {
       isNoDigital = true;
       isFree = false;
-      badgeType = "no_digital";
+      badgeType = noDigitalBadge;
     }
     const cur = current?.currency || "EUR";
     const curSymbol = cur === "EUR" ? "\u20AC" : cur === "USD" ? "$" : cur === "GBP" ? "\xA3" : cur;
     let priceFormatted = "Paid";
     if (badgeType === "own") {
       priceFormatted = "Own";
+    } else if (badgeType === "listen_only") {
+      priceFormatted = "Listen-Only";
     } else if (badgeType === "no_digital") {
       priceFormatted = "No Digital";
     } else if (badgeType === "preorder") {
@@ -991,9 +999,11 @@ Downloaded with Bandcamp Free & NYP Bulk Downloader
     if (!subHtml || !effectiveOrigin) return [];
     const trackTableMatch = subHtml.match(/<table[^>]*id=["']track_table["'][^>]*>([\s\S]*?)<\/table>/i);
     const trackTableHtml = trackTableMatch ? trackTableMatch[1] : "";
-    const hasDownloadColSignal = Boolean(
-      trackTableHtml && (/<td[^>]*class=["'][^"']*download-col[^"']*["'][^>]*>[\s\S]*?(?:<(?:a|button)\b[^>]*>|buy\s+track|free\s+download|download)/i.test(trackTableHtml) || /<div[^>]*class=["'][^"']*dl_link[^"']*["'][^>]*>[\s\S]*?<(?:a|button)\b/i.test(trackTableHtml))
-    );
+    const dlColMatches = trackTableHtml ? Array.from(trackTableHtml.matchAll(/<td[^>]*class=["'][^"']*download-col[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi)) : [];
+    const hasDownloadColSignal = dlColMatches.some((m) => {
+      const cell = m[1] || "";
+      return /<(?:a|button)\b[^>]*>|\b(?:buy\s+track|free\s+download|download)\b/i.test(cell);
+    });
     const tracksArr = Array.isArray(tralbum?.trackinfo) ? tralbum.trackinfo : [];
     const hasTralbumTrackSignal = tracksArr.some(
       (t) => Boolean(t?.is_downloadable) || Boolean(t?.has_free_download)
@@ -1131,7 +1141,7 @@ Downloaded with Bandcamp Free & NYP Bulk Downloader
     const workerCount = Math.min(Math.max(1, concurrency), candidates.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
     const validTracks = results.filter(Boolean).sort((a, b) => a.trackNum - b.trackNum);
-    const downloadable = validTracks.filter((t) => t.badgeType !== "no_digital" && t.badgeType !== "preorder");
+    const downloadable = validTracks.filter((t) => t.badgeType !== "no_digital" && t.badgeType !== "listen_only" && t.badgeType !== "preorder");
     if (downloadable.length === 0) return null;
     const ownTracks = downloadable.filter((t) => t.badgeType === "own");
     const freeTracks = downloadable.filter((t) => t.badgeType === "free");

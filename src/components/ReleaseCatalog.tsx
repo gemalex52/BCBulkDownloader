@@ -54,6 +54,15 @@ export function getReleaseBadgeInfo(r: ScannedRelease) {
     };
   }
 
+  if (r.badgeType === 'listen_only') {
+    return {
+      type: 'listen_only' as const,
+      label: 'Listen-Only',
+      badgeClass: 'bg-sky-950/90 text-sky-300 border-sky-500/40',
+      textClass: 'text-sky-400 font-semibold',
+    };
+  }
+
   if (r.badgeType === 'no_digital' || r.isNoDigital) {
     return {
       type: 'no_digital' as const,
@@ -189,7 +198,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
   scanCurrentCount = 0,
   scanTotalCount = 0,
 }) => {
-  const [filterType, setFilterType] = useState<'all' | 'selected' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'own'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'selected' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only' | 'own'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [expandedTracklists, setExpandedTracklists] = useState<Record<string, boolean>>({});
@@ -221,6 +230,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
     if (filterType === 'paid') return badge.type === 'paid';
     if (filterType === 'preorder') return badge.type === 'preorder';
     if (filterType === 'no_digital') return badge.type === 'no_digital';
+    if (filterType === 'listen_only') return badge.type === 'listen_only';
     if (filterType === 'own') return badge.type === 'own';
     return true;
   });
@@ -232,6 +242,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
   const ownCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'own').length;
   const preorderCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'preorder').length;
   const noDigitalCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'no_digital').length;
+  const listenOnlyCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'listen_only').length;
   const freeCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'free').length;
   const emailCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'email').length;
   const paidCount = releases.filter((r) => getReleaseBadgeInfo(r).type === 'paid').length;
@@ -241,7 +252,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
     releases.length > 0 &&
     releases.filter((r) => {
       const t = getReleaseBadgeInfo(r).type;
-      return t !== 'paid' && t !== 'no_digital';
+      return t !== 'paid' && t !== 'no_digital' && t !== 'listen_only';
     }).every((r) => r.selected);
 
   // Group status computation for selection toggles
@@ -660,6 +671,18 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
                 Pre-order ({preorderCount})
               </button>
             )}
+            {listenOnlyCount > 0 && (
+              <button
+                onClick={() => setFilterType('listen_only')}
+                className={`px-2.5 py-1 rounded-md transition ${
+                  filterType === 'listen_only'
+                    ? 'bg-sky-950/70 border border-sky-500/50 text-sky-300 font-semibold'
+                    : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Listen-Only ({listenOnlyCount})
+              </button>
+            )}
             {noDigitalCount > 0 && (
               <button
                 onClick={() => setFilterType('no_digital')}
@@ -808,7 +831,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
                           <span>{release.releaseDate.split(',')[1] || release.releaseDate}</span>
                         </>
                       )}
-                      {!release.isNoDigital && release.badgeType !== 'no_digital' && (release.trackCount || 0) > 0 ? (
+                      {((!release.isNoDigital && release.badgeType !== 'no_digital') || release.badgeType === 'listen_only') && (release.trackCount || 0) > 0 ? (
                         <>
                           <span aria-hidden="true" className="text-slate-600">·</span>
                           <span className="font-mono tabular-nums">{release.trackCount} trk</span>
@@ -1215,7 +1238,7 @@ export const ReleaseCatalog: React.FC<ReleaseCatalogProps> = ({
                         )}
                       </td>
                       <td className="p-3 text-right font-mono tabular-nums text-slate-300">
-                        {!release.isNoDigital && release.badgeType !== 'no_digital' && (release.trackCount || 0) > 0 ? release.trackCount : '—'}
+                        {((!release.isNoDigital && release.badgeType !== 'no_digital') || release.badgeType === 'listen_only') && (release.trackCount || 0) > 0 ? release.trackCount : '—'}
                       </td>
                       <td className="p-3 text-slate-400 whitespace-nowrap">
                         {release.releaseDate || '—'}

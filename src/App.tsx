@@ -531,7 +531,7 @@ export default function App() {
           try {
             const inspRes = await apiClient.inspectRelease(itemOrigin, artistName, item, artistBioPicUrl);
             if (inspRes && inspRes.success && inspRes.release) {
-              const defaultSel = inspRes.release.badgeType !== 'paid' && inspRes.release.badgeType !== 'preorder' && inspRes.release.badgeType !== 'no_digital';
+              const defaultSel = inspRes.release.badgeType !== 'paid' && inspRes.release.badgeType !== 'preorder' && inspRes.release.badgeType !== 'no_digital' && inspRes.release.badgeType !== 'listen_only';
               const rel = applyRetainedReleaseState(inspRes.release, defaultSel, prefMap, priorSession);
               inspected.push(rel);
               pushed = true;
@@ -584,7 +584,7 @@ export default function App() {
         });
         saveToLocalCache(targetUrl, artistName, inspected);
         setScanProgressText(
-          `Finished: ${inspected.length} releases discovered (${inspected.filter((r) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital').length} free/email)`
+          `Finished: ${inspected.length} releases discovered (${inspected.filter((r) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only').length} free/email)`
         );
       } catch (extErr: any) {
         console.error('Extension scan error:', extErr);
@@ -630,7 +630,7 @@ export default function App() {
             }
           } else if (packet.type === 'release_discovered' || packet.type === 'release') {
             if (packet.release) {
-              const defaultSel = packet.release.badgeType !== 'paid' && packet.release.badgeType !== 'preorder' && packet.release.badgeType !== 'no_digital';
+              const defaultSel = packet.release.badgeType !== 'paid' && packet.release.badgeType !== 'preorder' && packet.release.badgeType !== 'no_digital' && packet.release.badgeType !== 'listen_only';
               const rel = applyRetainedReleaseState(packet.release, defaultSel, prefMap, priorSession);
               progressiveItems = [...progressiveItems, rel];
               setReleases([...progressiveItems]);
@@ -654,7 +654,7 @@ export default function App() {
 
             if (itemsToUse.length > 0) {
               const processed = itemsToUse.map((r: ScannedRelease) => {
-                const defaultSel = r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital';
+                const defaultSel = r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only';
                 return applyRetainedReleaseState(r, defaultSel, prefMap, priorSession);
               });
               setReleases(processed);
@@ -664,7 +664,7 @@ export default function App() {
               });
               saveToLocalCache(targetUrl, packet.artist || 'Artist', processed);
               setScanProgressText(
-                `Finished: ${processed.length} releases discovered (${processed.filter((r: ScannedRelease) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital').length} free/email)`
+                `Finished: ${processed.length} releases discovered (${processed.filter((r: ScannedRelease) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only').length} free/email)`
               );
             }
           } else if (packet.type === 'error') {
@@ -694,7 +694,7 @@ export default function App() {
           });
           saveToLocalCache(targetUrl, progressiveItems[0]?.artist || 'Artist', progressiveItems);
           setScanProgressText(
-            `Finished: ${progressiveItems.length} releases discovered (${progressiveItems.filter((r: ScannedRelease) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital').length} free/email)`
+            `Finished: ${progressiveItems.length} releases discovered (${progressiveItems.filter((r: ScannedRelease) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only').length} free/email)`
           );
           return;
         }
@@ -713,7 +713,7 @@ export default function App() {
             const data = await fallbackRes.json();
             if (data.releases && Array.isArray(data.releases)) {
               const processed = data.releases.map((r: ScannedRelease) => {
-                const defaultSel = r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital';
+                const defaultSel = r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only';
                 return applyRetainedReleaseState(r, defaultSel, prefMap, priorSession);
               });
               setReleases(processed);
@@ -723,7 +723,7 @@ export default function App() {
               });
               saveToLocalCache(targetUrl, data.artist || 'Artist', processed);
               setScanProgressText(
-                `Discovered ${processed.length} releases (${processed.filter((r: ScannedRelease) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital').length} free/email)`
+                `Discovered ${processed.length} releases (${processed.filter((r: ScannedRelease) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only').length} free/email)`
               );
             }
           } else {
@@ -773,7 +773,7 @@ export default function App() {
     setReleases((prev) =>
       prev.map((r) => ({
         ...r,
-        selected: r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && !r.isPreorder && !r.isNoDigital && (r.isFree || r.isNameYourPrice || r.requiresEmail || r.isPurchased || r.badgeType === 'free' || r.badgeType === 'email' || r.badgeType === 'own'),
+        selected: r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only' && !r.isPreorder && !r.isNoDigital && (r.isFree || r.isNameYourPrice || r.requiresEmail || r.isPurchased || r.badgeType === 'free' || r.badgeType === 'email' || r.badgeType === 'own'),
       }))
     );
   };
@@ -798,7 +798,7 @@ export default function App() {
     if (scope === 'audio') return Boolean(item.audioDownloaded);
     if (scope === 'info') return Boolean(item.infoZipDownloaded);
     // If release is pre-order, paid, or no_digital, studio audio is not downloadable; info zip completion marks item complete
-    if (item.isPaid || item.isPreorder || item.isNoDigital || item.badgeType === 'no_digital') {
+    if (item.isPaid || item.isPreorder || item.isNoDigital || item.badgeType === 'no_digital' || item.badgeType === 'listen_only') {
       return Boolean(item.infoZipDownloaded);
     }
     return Boolean(item.audioDownloaded && item.infoZipDownloaded);
@@ -820,7 +820,7 @@ export default function App() {
     const queueMap = session?.items || {};
     return releasesToRun.map((r) => {
       const isPreorder = Boolean(r.isPreorder || r.badgeType === 'preorder');
-      const isNoDigital = Boolean(r.isNoDigital || r.badgeType === 'no_digital');
+      const isNoDigital = Boolean(r.isNoDigital || r.badgeType === 'no_digital' || r.badgeType === 'listen_only');
       const isEmailEligible = !isPreorder && !isNoDigital && Boolean(r.requiresEmail || r.isNameYourPrice || r.badgeType === 'email');
       const isPaid = isPreorder || (!isNoDigital && !isEmailEligible && !r.isPurchased && r.badgeType !== 'own' && Boolean(
         r.badgeType === 'paid' ||
@@ -1028,7 +1028,9 @@ export default function App() {
         qItem.isNoDigital ||
         rel.isNoDigital ||
         qItem.badgeType === 'no_digital' ||
-        rel.badgeType === 'no_digital'
+        rel.badgeType === 'no_digital' ||
+        qItem.badgeType === 'listen_only' ||
+        rel.badgeType === 'listen_only'
       );
       const isEmailEligible = !isOwned && !isNoDigital && Boolean(
         qItem.requiresEmail ||

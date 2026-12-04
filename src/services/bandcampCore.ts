@@ -38,7 +38,7 @@ export interface ParsedReleaseDetails {
   isPaid: boolean;
   isPreorder?: boolean;
   isNoDigital: boolean;
-  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
+  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only';
   minPrice: number;
   priceFormatted: string;
   requireEmail: boolean;
@@ -993,11 +993,21 @@ export function parseReleasePageData(
     isPreorder = true;
   }
 
+  const hasPlayableTrackStream = tracksArrForAudioCheck.some(
+    (t: any) => Boolean(t?.file && typeof t.file === 'object' && Object.values(t.file).some(Boolean))
+  );
+  const trackTableForPlayCheck =
+    subHtml.match(/<table[^>]*id=["']track_table["'][^>]*>([\s\S]*?)<\/table>/i)?.[1] || '';
+  const hasEnabledPlayStatusDiv =
+    /<(?:div|a|button)\b[^>]*class=["'][^"']*\bplay_status\b(?![^"']*\bdisabled\b)[^"']*["']/i.test(trackTableForPlayCheck);
+  const noDigitalBadge: 'no_digital' | 'listen_only' =
+    (hasPlayableTrackStream || hasEnabledPlayStatusDiv) ? 'listen_only' : 'no_digital';
+
   let isFree = false;
   let isNyp = false;
   let isPaid = false;
   let isNoDigital = false;
-  let badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' = 'free';
+  let badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only' = 'free';
 
   if (isPurchased) {
     isFree = true;
@@ -1007,7 +1017,7 @@ export function parseReleasePageData(
     isPaid = false;
     isFree = false;
     isNyp = false;
-    badgeType = 'no_digital';
+    badgeType = noDigitalBadge;
   } else if (isPreorder) {
     // Pre-order release: audio master is not yet available prior to official release date
     badgeType = 'preorder';
@@ -1043,7 +1053,7 @@ export function parseReleasePageData(
   } else {
     isNoDigital = true;
     isFree = false;
-    badgeType = 'no_digital';
+    badgeType = noDigitalBadge;
   }
 
   const cur = current?.currency || 'EUR';
@@ -1052,6 +1062,8 @@ export function parseReleasePageData(
   let priceFormatted = 'Paid';
   if (badgeType === 'own') {
     priceFormatted = 'Own';
+  } else if (badgeType === 'listen_only') {
+    priceFormatted = 'Listen-Only';
   } else if (badgeType === 'no_digital') {
     priceFormatted = 'No Digital';
   } else if (badgeType === 'preorder') {
@@ -1294,7 +1306,7 @@ export interface TrackFallbackSummaryEntry {
   trackId: number;
   title: string;
   url: string;
-  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital';
+  badgeType: 'own' | 'free' | 'email' | 'paid' | 'preorder' | 'no_digital' | 'listen_only';
   isFree: boolean;
   isEmail: boolean;
   isPaid: boolean;
@@ -1365,12 +1377,13 @@ export function extractTrackCandidatesForNoDigitalAlbum(
   const trackTableMatch = subHtml.match(/<table[^>]*id=["']track_table["'][^>]*>([\s\S]*?)<\/table>/i);
   const trackTableHtml = trackTableMatch ? trackTableMatch[1] : '';
 
-  const hasDownloadColSignal = Boolean(
-    trackTableHtml && (
-      /<td[^>]*class=["'][^"']*download-col[^"']*["'][^>]*>[\s\S]*?(?:<(?:a|button)\b[^>]*>|buy\s+track|free\s+download|download)/i.test(trackTableHtml) ||
-      /<div[^>]*class=["'][^"']*dl_link[^"']*["'][^>]*>[\s\S]*?<(?:a|button)\b/i.test(trackTableHtml)
-    )
-  );
+  const dlColMatches = trackTableHtml
+    ? Array.from(trackTableHtml.matchAll(/<td[^>]*class=["'][^"']*download-col[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi))
+    : [];
+  const hasDownloadColSignal = dlColMatches.some((m) => {
+    const cell = m[1] || '';
+    return /<(?:a|button)\b[^>]*>|\b(?:buy\s+track|free\s+download|download)\b/i.test(cell);
+  });
 
   const tracksArr = Array.isArray(tralbum?.trackinfo) ? tralbum.trackinfo : [];
   const hasTralbumTrackSignal = tracksArr.some(
@@ -1547,7 +1560,7 @@ export async function inspectAlbumTracksFallback(params: {
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   const validTracks = results.filter(Boolean).sort((a, b) => a.trackNum - b.trackNum);
-  const downloadable = validTracks.filter((t) => t.badgeType !== 'no_digital' && t.badgeType !== 'preorder');
+  const downloadable = validTracks.filter((t) => t.badgeType !== 'no_digital' && t.badgeType !== 'listen_only' && t.badgeType !== 'preorder');
   if (downloadable.length === 0) return null;
 
   const ownTracks = downloadable.filter((t) => t.badgeType === 'own');

@@ -182,6 +182,7 @@ export function initSiteSession(
       isPaid: Boolean(
         rel.badgeType !== 'email' &&
         rel.badgeType !== 'no_digital' &&
+        rel.badgeType !== 'listen_only' &&
         !rel.isNoDigital &&
         !rel.requiresEmail &&
         !rel.isNameYourPrice &&
@@ -189,7 +190,7 @@ export function initSiteSession(
         (rel.badgeType === 'paid' || (!rel.freeDownloadPageUrl && !rel.isFree && (rel.minPrice || 0) > 0))
       ),
       isPreorder: Boolean(rel.isPreorder || rel.badgeType === 'preorder'),
-      isNoDigital: Boolean(rel.isNoDigital || rel.badgeType === 'no_digital'),
+      isNoDigital: Boolean(rel.isNoDigital || rel.badgeType === 'no_digital' || rel.badgeType === 'listen_only'),
       badgeType: rel.badgeType || (rel.isPurchased ? 'own' : ((rel.isNoDigital) ? 'no_digital' : ((rel.requiresEmail || rel.isNameYourPrice) ? 'email' : ((rel.minPrice || 0) > 0 && !rel.isFree && !rel.freeDownloadPageUrl ? 'paid' : 'free')))),
       minPrice: rel.minPrice,
       requiresEmail: rel.requiresEmail,

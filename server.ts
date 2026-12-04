@@ -152,7 +152,7 @@ async function inspectReleaseSubpage(
     let trackDigitalMode = false;
     let downloadableTracks: any[] | undefined = undefined;
 
-    if (parsed.badgeType === 'no_digital' && item.type === 'album') {
+    if ((parsed.badgeType === 'no_digital' || parsed.badgeType === 'listen_only') && item.type === 'album') {
       const trackFallback = await inspectAlbumTracksFallback({
         subHtml,
         tralbum,
@@ -224,7 +224,7 @@ async function inspectReleaseSubpage(
       isHiRes: parsed.isHiRes,
       trackDigitalMode,
       downloadableTracks,
-      selected: parsed.badgeType !== 'paid' && parsed.badgeType !== 'preorder' && parsed.badgeType !== 'no_digital',
+      selected: parsed.badgeType !== 'paid' && parsed.badgeType !== 'preorder' && parsed.badgeType !== 'no_digital' && parsed.badgeType !== 'listen_only',
     };
   } catch (e: any) {
     console.warn(`Error inspecting subpage ${item.url}:`, e.message);

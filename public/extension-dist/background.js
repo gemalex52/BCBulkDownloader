@@ -275,7 +275,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         let trackDigitalMode = false;
         let downloadableTracks = undefined;
         if (
-          parsed.badgeType === 'no_digital' &&
+          (parsed.badgeType === 'no_digital' || parsed.badgeType === 'listen_only') &&
           (item.type === 'album' || String(item.url || '').includes('/album/')) &&
           typeof inspectAlbumTracksFallback === 'function'
         ) {
@@ -356,7 +356,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             isHiRes: parsed.isHiRes,
             trackDigitalMode,
             downloadableTracks,
-            selected: parsed.badgeType !== 'paid' && parsed.badgeType !== 'preorder' && parsed.badgeType !== 'no_digital',
+            selected: parsed.badgeType !== 'paid' && parsed.badgeType !== 'preorder' && parsed.badgeType !== 'no_digital' && parsed.badgeType !== 'listen_only',
           }
         });
       } catch (err) {
