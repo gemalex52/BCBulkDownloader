@@ -5,7 +5,8 @@ interface ScannerBarProps {
   url: string;
   onUrlChange: (url: string) => void;
   onScan: () => void;
-  onForceRefreshScan: () => void;
+  onSmartRescan: () => void;
+  onFullRescan: () => void;
   isScanning: boolean;
   scanProgressText?: string;
   skipTrackSubpages: boolean;
@@ -20,7 +21,8 @@ export const ScannerBar: React.FC<ScannerBarProps> = ({
   url,
   onUrlChange,
   onScan,
-  onForceRefreshScan,
+  onSmartRescan,
+  onFullRescan,
   isScanning,
   scanProgressText,
   skipTrackSubpages,
@@ -67,12 +69,12 @@ export const ScannerBar: React.FC<ScannerBarProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onResetInitialUrl || onLoadEsoctrilihum}
               disabled={isScanning}
-              className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-900 text-slate-300 text-xs font-medium rounded-lg border border-slate-700 transition whitespace-nowrap"
+              className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-900 disabled:opacity-50 text-slate-300 text-xs font-medium rounded-lg border border-slate-700 transition whitespace-nowrap"
               title="Reset URL to initial page"
             >
               ↺ Reset URL
@@ -80,12 +82,22 @@ export const ScannerBar: React.FC<ScannerBarProps> = ({
 
             <button
               type="button"
-              onClick={onForceRefreshScan}
+              onClick={onSmartRescan}
               disabled={isScanning}
-              className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-900 text-slate-300 text-xs font-medium rounded-lg border border-slate-700 transition whitespace-nowrap"
-              title="Force fresh scan ignoring cache"
+              className="px-3 py-2.5 bg-cyan-950/70 hover:bg-cyan-900/80 active:bg-cyan-950 disabled:opacity-50 text-cyan-200 text-xs font-semibold rounded-lg border border-cyan-700/70 transition whitespace-nowrap"
+              title="Smart Re-scan (Default): fetch catalog list and inspect only newly added releases, keeping existing cached releases unchanged"
             >
-              ↺ Re-scan
+              ↺ Smart Re-scan
+            </button>
+
+            <button
+              type="button"
+              onClick={onFullRescan}
+              disabled={isScanning}
+              className="px-3 py-2.5 bg-slate-900/90 hover:bg-slate-800 active:bg-slate-950 disabled:opacity-50 text-slate-400 hover:text-amber-300 text-xs font-medium rounded-lg border border-slate-700/80 transition whitespace-nowrap"
+              title="Full Re-scan: re-inspect every release in the catalog from scratch"
+            >
+              Full Re-scan
             </button>
 
             <button

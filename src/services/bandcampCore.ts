@@ -58,9 +58,138 @@ export interface ParsedReleaseDetails {
   licenseText: string;
   tagsMatches: string[];
   infoText: string;
+  artistBioText?: string;
   fromAlbumTitle?: string;
   audioQuality?: string;
   isHiRes?: boolean;
+}
+
+export interface ArtistBioDetails {
+  artistName: string;
+  location: string;
+  bioText: string;
+  links: string[];
+  formattedBlock: string;
+}
+
+export function extractArtistBioDetails(html: string): ArtistBioDetails {
+  if (!html) {
+    return { artistName: '', location: '', bioText: '', links: [], formattedBlock: '' };
+  }
+
+  // 1. Artist name & location from <p id="band-name-location">
+  let artistName = '';
+  let location = '';
+  const bnlMatch = html.match(/<p[^>]*id=["']band-name-location["'][^>]*>([\s\S]*?)<\/p>/i);
+  if (bnlMatch?.[1]) {
+    const bnlHtml = bnlMatch[1];
+    const titleMatch = bnlHtml.match(/<span[^>]*class=["'][^"']*\btitle\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+    const locMatch = bnlHtml.match(/<span[^>]*class=["'][^"']*\blocation\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+    artistName = cleanHtmlText(titleMatch?.[1]);
+    location = cleanHtmlText(locMatch?.[1]);
+  }
+
+  // 2. Full bio description from <div class="signed-out-artists-bio-text"> / <p id="bio-text">
+  //    Preserves full untruncated text inside peekaboo-text & bcTruncateMore while stripping ellipsis and "more"/"less" links
+  let bioText = '';
+  const bioContainerMatch =
+    html.match(/<div[^>]*class=["'][^"']*(?:signed-out-artists-bio-text|artists-bio-text)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+  const bioSearchScope = bioContainerMatch?.[1] || html;
+  const bioPMatch = bioSearchScope.match(/<p[^>]*id=["']bio-text["'][^>]*>([\s\S]*?)<\/p>/i);
+  if (bioPMatch?.[1]) {
+    let rawBio = bioPMatch[1];
+    // Strip scripts/styles if any
+    rawBio = rawBio
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
+    // First strip inner ellipsis spans (no nested spans inside them) so peekaboo-link has no nested spans
+    rawBio = rawBio.replace(
+      /<span[^>]*class=["'][^"']*\b(?:peekaboo-ellipsis|bcTruncateEllipsis)\b[^"']*["'][^>]*>[\s\S]*?<\/span>/gi,
+      ''
+    );
+    // Strip peekaboo-link wrapper containing "... more"
+    rawBio = rawBio.replace(
+      /<span[^>]*class=["'][^"']*\bpeekaboo-link\b[^"']*["'][^>]*>[\s\S]*?<\/span>/gi,
+      ''
+    );
+    // Strip trailing bcTruncate "more" / "less" link spans and bare "more"/"less" anchor links
+    rawBio = rawBio
+      .replace(/<span[^>]*>(?:\s|&nbsp;|&#160;)*<a\b[^>]*>\s*(?:more|less)\s*<\/a>(?:\s|&nbsp;|&#160;)*<\/span>/gi, '')
+      .replace(/<a\b[^>]*>\s*(?:more|less)\s*<\/a>/gi, '');
+    // Collapse raw HTML source newlines/tabs (not explicit <br>) into spaces, then turn <br> into newlines
+    rawBio = rawBio
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n\n')
+      .replace(/<\/div>/gi, '\n');
+
+    const decoded = cleanHtmlText(rawBio);
+    bioText = decoded
+      .split('\n')
+      .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  // 3. Links from <ol id="band-links">
+  const links: string[] = [];
+  const seenLinks = new Set<string>();
+  const linksMatch = html.match(/<ol[^>]*id=["']band-links["'][^>]*>([\s\S]*?)<\/ol>/i);
+  if (linksMatch?.[1]) {
+    const normalizeUrlForCompare = (val: string) =>
+      val
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//i, '')
+        .replace(/^www\./i, '')
+        .replace(/\/+$/, '');
+
+    const anchorMatches = Array.from(linksMatch[1].matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi));
+    for (const am of anchorMatches) {
+      const attrs = am[1] || '';
+      const hrefMatch = attrs.match(/href=["']([^"']+)["']/i);
+      if (!hrefMatch?.[1]) continue;
+      const href = cleanHtmlText(hrefMatch[1]).trim();
+      if (!href || href === '#' || /^javascript:/i.test(href)) continue;
+
+      const label = cleanHtmlText(am[2] || '').replace(/\s+/g, ' ').trim();
+      const normHref = normalizeUrlForCompare(href);
+      const normLabel = normalizeUrlForCompare(label);
+      let normHost = '';
+      try {
+        normHost = new URL(href).hostname.toLowerCase().replace(/^www\./i, '');
+      } catch {}
+
+      const isSameAsUrl =
+        !label ||
+        normLabel === normHref ||
+        (normHost !== '' && normLabel === normHost);
+
+      const formatted = isSameAsUrl ? href : `${label}: ${href}`;
+      const dedupeKey = formatted.toLowerCase();
+      if (!seenLinks.has(dedupeKey)) {
+        seenLinks.add(dedupeKey);
+        links.push(formatted);
+      }
+    }
+  }
+
+  const parts: string[] = [];
+  const headerLines: string[] = [];
+  if (artistName) headerLines.push(artistName);
+  if (location) headerLines.push(`Location: ${location}`);
+  if (headerLines.length > 0) parts.push(headerLines.join('\n'));
+  if (bioText) parts.push(bioText);
+  if (links.length > 0) parts.push(`Links:\n${links.join('\n')}`);
+
+  return {
+    artistName,
+    location,
+    bioText,
+    links,
+    formattedBlock: parts.join('\n\n').trim(),
+  };
 }
 
 export function cleanHtmlText(raw?: string): string {
@@ -1233,6 +1362,11 @@ export function parseReleasePageData(
     infoText += `${eqDivider}\nCREDITS\n${dashDivider}\n${creditsText}\n\n`;
   }
 
+  const artistBio = extractArtistBioDetails(subHtml);
+  if (artistBio.formattedBlock) {
+    infoText += `${eqDivider}\nARTIST BIO\n${dashDivider}\n${artistBio.formattedBlock}\n\n`;
+  }
+
   if (tagsMatches.length > 0) {
     infoText += `${eqDivider}\nTAGS & GENRES\n${dashDivider}\n${tagsMatches.join(', ')}\n\n`;
   }
@@ -1288,6 +1422,7 @@ export function parseReleasePageData(
     licenseText,
     tagsMatches,
     infoText,
+    artistBioText: artistBio.formattedBlock || undefined,
     fromAlbumTitle,
     audioQuality,
     isHiRes,

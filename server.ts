@@ -385,7 +385,21 @@ app.get('/api/bandcamp/scan-stream', async (req: Request, res: Response) => {
   }
 });
 
-// Single-release inspection endpoint (used by Re-scan Selected in web server mode)
+// Catalog discovery endpoint (manifest only — used by Smart Re-scan in web server mode)
+app.post('/api/bandcamp/scan-catalog', async (req: Request, res: Response) => {
+  try {
+    const rawUrl = req.body?.url;
+    if (!rawUrl || typeof rawUrl !== 'string') {
+      return res.status(400).json({ success: false, error: 'Missing catalog URL' });
+    }
+    const catalog = await discoverAllCatalogItems(rawUrl);
+    return res.json({ success: true, ...catalog });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Catalog discovery failed' });
+  }
+});
+
+// Single-release inspection endpoint (used by Re-scan Selected & Smart Re-scan in web server mode)
 app.post('/api/bandcamp/inspect-release', async (req: Request, res: Response) => {
   try {
     const { origin = '', artistName = 'Artist', item, globalBioUrl } = req.body || {};

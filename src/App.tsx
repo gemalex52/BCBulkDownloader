@@ -255,7 +255,8 @@ export default function App() {
   const buildPriorReleaseLookup = async (targetUrl: string) => {
     const hName = getDomainHostname(targetUrl).toLowerCase();
     const prefMap = new Map<string, RetainedReleasePrefs>();
-    if (!hName) return { hName, prefMap, sess: null as SiteQueueSession | null };
+    const existingReleaseMap = new Map<string, ScannedRelease>();
+    if (!hName) return { hName, prefMap, existingReleaseMap, sess: null as SiteQueueSession | null };
 
     const sess = loadSiteSession(hName) || (await loadSiteSessionAsync(hName));
 
@@ -277,6 +278,15 @@ export default function App() {
       }
     };
 
+    const registerRelease = (rel: ScannedRelease, overwrite: boolean) => {
+      for (const k of getReleaseLookupKeys(rel)) {
+        if (!k) continue;
+        if (overwrite || !existingReleaseMap.has(k)) {
+          existingReleaseMap.set(k, rel);
+        }
+      }
+    };
+
     // 1. Lowest priority: cached catalog releases
     try {
       const cleaned = cleanBandcampUrl(targetUrl).trim().toLowerCase();
@@ -288,6 +298,7 @@ export default function App() {
       if (!cached) cached = await storage.get<any>(musicKey);
       if (cached?.releases && Array.isArray(cached.releases)) {
         for (const r of cached.releases as ScannedRelease[]) {
+          registerRelease(r, false);
           registerPrefs(getReleaseLookupKeys(r), {
             selected: typeof r.selected === 'boolean' ? r.selected : undefined,
             downloadScope: r.downloadScope,
@@ -319,6 +330,7 @@ export default function App() {
     // 3. Highest priority: current live UI releases if they belong to the same hostname
     if (loadedCatalogHostnameRef.current === hName && releases.length > 0) {
       for (const r of releases) {
+        registerRelease(r, true);
         registerPrefs(getReleaseLookupKeys(r), {
           selected: typeof r.selected === 'boolean' ? r.selected : undefined,
           downloadScope: r.downloadScope,
@@ -329,7 +341,7 @@ export default function App() {
       }
     }
 
-    return { hName, prefMap, sess };
+    return { hName, prefMap, existingReleaseMap, sess };
   };
 
   const applyRetainedReleaseState = (
@@ -477,9 +489,9 @@ export default function App() {
     }
   };
 
-  // Scan Bandcamp Discography
-  const runScan = async (targetUrl: string = url, forceRefresh: boolean = false) => {
-    if (!forceRefresh) {
+  // Scan Bandcamp Discography ('cached' = load cache if available; 'smart' = only inspect newly added releases; 'full' = re-inspect entire catalog)
+  const runScan = async (targetUrl: string = url, mode: 'cached' | 'smart' | 'full' = 'cached') => {
+    if (mode === 'cached') {
       const hasCached = await loadFromLocalCache(targetUrl);
       if (hasCached) {
         return;
@@ -491,17 +503,23 @@ export default function App() {
       activeEventSourceRef.current = null;
     }
 
-    // Snapshot user selections, custom scopes, and download state BEFORE re-scanning
-    const { hName: scanHostname, prefMap, sess: priorSession } = await buildPriorReleaseLookup(targetUrl);
+    // Snapshot user selections, custom scopes, download state, and previously inspected releases BEFORE re-scanning
+    const { hName: scanHostname, prefMap, existingReleaseMap, sess: priorSession } = await buildPriorReleaseLookup(targetUrl);
+    const useSmartDiff = mode === 'smart' && existingReleaseMap.size > 0;
+    const forceRefresh = mode === 'full';
 
     setIsScanning(true);
-    setScanProgressText('Connecting to Bandcamp discography...');
+    setScanProgressText(
+      useSmartDiff
+        ? 'Checking Bandcamp catalog for newly added releases...'
+        : 'Connecting to Bandcamp discography...'
+    );
     setScanProgressCounts({ current: 0, total: 0 });
 
-    // Extension Mode: Scan directly through background worker (bypasses CORS and Fastly bot challenge)
-    if (isExtension) {
+    // Extension Mode (all modes) OR Web Mode Smart Re-scan: discover manifest first and inspect only needed items
+    if (isExtension || useSmartDiff) {
       try {
-        debugLog('scanner', 'Starting extension background scan for:', targetUrl);
+        debugLog('scanner', `Starting ${useSmartDiff ? 'smart incremental' : 'full'} catalog scan for:`, targetUrl);
         const catRes = await apiClient.discoverCatalog(targetUrl, skipTrackSubpages);
         if (!catRes || !catRes.success) {
           throw new Error(catRes?.error || 'Failed to fetch artist catalog');
@@ -512,15 +530,75 @@ export default function App() {
         const artistName = catRes.artistName || 'Artist';
         const artistBioPicUrl = catRes.artistBioPicUrl;
 
-        setScanProgressCounts({ current: 0, total: items.length });
-        setScanProgressText(`Discovered ${items.length} releases in catalog. Inspecting metadata...`);
-
         loadedCatalogHostnameRef.current = scanHostname;
-        const inspected: ScannedRelease[] = [];
+
+        const findCachedRelease = (item: any): ScannedRelease | undefined => {
+          for (const k of getReleaseLookupKeys({ id: item.id, itemId: item.itemId, url: item.url || item.href })) {
+            const hit = existingReleaseMap.get(k);
+            if (hit && hit.priceFormatted !== 'Inspection Incomplete (Retry Refresh)') {
+              return hit;
+            }
+          }
+          return undefined;
+        };
+
+        const resultSlots: Array<ScannedRelease | null> = new Array(items.length).fill(null);
+        const toInspect: Array<{ slotIndex: number; item: any }> = [];
+        let reusedCount = 0;
+
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
-          setScanProgressCounts({ current: i + 1, total: items.length });
-          setScanProgressText(`Inspecting release ${i + 1}/${items.length}: ${item.title}...`);
+          if (useSmartDiff) {
+            const cachedRel = findCachedRelease(item);
+            if (cachedRel) {
+              const retained = applyRetainedReleaseState(cachedRel, Boolean(cachedRel.selected), prefMap, priorSession);
+              resultSlots[i] = retained;
+              reusedCount++;
+              continue;
+            }
+          }
+          toInspect.push({ slotIndex: i, item });
+        }
+
+        const compactSlots = (): ScannedRelease[] => resultSlots.filter((r): r is ScannedRelease => r !== null);
+
+        if (useSmartDiff && toInspect.length === 0) {
+          const finalReleases = compactSlots();
+          if (finalReleases.length > 0) {
+            setReleases(finalReleases);
+            saveToLocalCache(targetUrl, artistName, finalReleases);
+          }
+          setScanMeta({
+            source: isExtension ? 'extension_live_crawl' : 'live_crawl',
+            timestamp: new Date().toLocaleTimeString(),
+          });
+          setScanProgressCounts({ current: finalReleases.length, total: finalReleases.length });
+          setScanProgressText(
+            `Smart re-scan complete: 0 new releases found (${finalReleases.length} cached release${finalReleases.length === 1 ? '' : 's'} unchanged).`
+          );
+          return;
+        }
+
+        if (useSmartDiff && reusedCount > 0) {
+          // Keep unchanged cached releases immediately visible while inspecting only newly added items
+          setReleases(compactSlots());
+        }
+
+        setScanProgressCounts({ current: 0, total: toInspect.length });
+        setScanProgressText(
+          useSmartDiff
+            ? `Found ${items.length} releases (${reusedCount} cached, ${toInspect.length} new). Inspecting new releases...`
+            : `Discovered ${items.length} releases in catalog. Inspecting metadata...`
+        );
+
+        for (let idx = 0; idx < toInspect.length; idx++) {
+          const { slotIndex, item } = toInspect[idx];
+          setScanProgressCounts({ current: idx + 1, total: toInspect.length });
+          setScanProgressText(
+            useSmartDiff
+              ? `Inspecting new release ${idx + 1}/${toInspect.length}: ${item.title}...`
+              : `Inspecting release ${idx + 1}/${toInspect.length}: ${item.title}...`
+          );
           let pushed = false;
           let itemOrigin = origin;
           if (item.url) {
@@ -533,7 +611,7 @@ export default function App() {
             if (inspRes && inspRes.success && inspRes.release) {
               const defaultSel = inspRes.release.badgeType !== 'paid' && inspRes.release.badgeType !== 'preorder' && inspRes.release.badgeType !== 'no_digital' && inspRes.release.badgeType !== 'listen_only';
               const rel = applyRetainedReleaseState(inspRes.release, defaultSel, prefMap, priorSession);
-              inspected.push(rel);
+              resultSlots[slotIndex] = rel;
               pushed = true;
             }
           } catch (itemErr) {
@@ -566,28 +644,31 @@ export default function App() {
               infoText: `Artist       : ${item.artist || artistName}\nTitle        : ${item.title || 'Release'}\nURL          : ${item.url || item.href}\n`,
               selected: false,
             };
-            inspected.push(applyRetainedReleaseState(rawFallback, false, prefMap, priorSession));
+            resultSlots[slotIndex] = applyRetainedReleaseState(rawFallback, false, prefMap, priorSession);
           }
 
-          if (inspected.length % 10 === 0 || i === items.length - 1 || items.length <= 40) {
-            setReleases([...inspected]);
+          if ((idx + 1) % 10 === 0 || idx === toInspect.length - 1 || toInspect.length <= 40) {
+            setReleases(compactSlots());
           }
-          if (items.length > 40 && i < items.length - 1) {
+          if (toInspect.length > 40 && idx < toInspect.length - 1) {
             await sleep(85);
           }
         }
 
+        const inspected = compactSlots();
         setReleases(inspected);
         setScanMeta({
-          source: 'extension_live_crawl',
+          source: isExtension ? 'extension_live_crawl' : 'live_crawl',
           timestamp: new Date().toLocaleTimeString(),
         });
         saveToLocalCache(targetUrl, artistName, inspected);
         setScanProgressText(
-          `Finished: ${inspected.length} releases discovered (${inspected.filter((r) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only').length} free/email)`
+          useSmartDiff
+            ? `Smart re-scan finished: added ${toInspect.length} new release${toInspect.length === 1 ? '' : 's'} (${inspected.length} total, ${reusedCount} cached unchanged).`
+            : `Finished: ${inspected.length} releases discovered (${inspected.filter((r) => r.badgeType !== 'paid' && r.badgeType !== 'preorder' && r.badgeType !== 'no_digital' && r.badgeType !== 'listen_only').length} free/email)`
         );
       } catch (extErr: any) {
-        console.error('Extension scan error:', extErr);
+        console.error('Catalog scan error:', extErr);
         setScanProgressText(`Scan failed: ${extErr.message || 'Unknown error'}`);
       } finally {
         setIsScanning(false);
@@ -595,7 +676,7 @@ export default function App() {
       return;
     }
 
-    // Standalone Web Server Mode: Use SSE stream or batch fallback
+    // Standalone Web Server Mode (initial uncached crawl or Full Re-scan): Use SSE stream or batch fallback
     try {
       const streamUrl = `/api/bandcamp/scan-stream?url=${encodeURIComponent(
         targetUrl
@@ -751,7 +832,7 @@ export default function App() {
     (async () => {
       const cached = await loadFromLocalCache(target);
       if (!cached && !cancelled) {
-        await runScan(target, false);
+        await runScan(target, 'cached');
       }
     })();
     return () => {
@@ -2608,8 +2689,9 @@ export default function App() {
                 setUrl(newUrl);
                 syncSessionFromStorage(getDomainHostname(newUrl));
               }}
-              onScan={() => runScan(url, false)}
-              onForceRefreshScan={() => runScan(url, true)}
+              onScan={() => runScan(url, 'cached')}
+              onSmartRescan={() => runScan(url, 'smart')}
+              onFullRescan={() => runScan(url, 'full')}
               isScanning={isScanning}
               scanProgressText={scanProgressText}
               skipTrackSubpages={skipTrackSubpages}
@@ -2617,12 +2699,12 @@ export default function App() {
               onResetInitialUrl={() => {
                 const target = initialUrlRef.current || DEFAULT_URL;
                 setUrl(target);
-                runScan(target, false);
+                runScan(target, 'cached');
               }}
               onLoadEsoctrilihum={() => {
                 const target = initialUrlRef.current || DEFAULT_URL;
                 setUrl(target);
-                runScan(target, false);
+                runScan(target, 'cached');
               }}
               isCached={scanMeta.source === 'local_cache' || scanMeta.source === 'server_cache'}
               cacheTime={scanMeta.timestamp}
@@ -2652,10 +2734,23 @@ export default function App() {
                     </span>
                   )}
                   <button
-                    onClick={() => runScan(url, true)}
-                    className="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold"
+                    type="button"
+                    disabled={isScanning}
+                    onClick={() => runScan(url, 'smart')}
+                    className="text-[11px] text-cyan-400 hover:text-cyan-300 disabled:opacity-40 font-semibold"
+                    title="Discover catalog and inspect only newly added releases"
                   >
-                    Force Re-scan
+                    Smart Re-scan
+                  </button>
+                  <span className="text-slate-700">|</span>
+                  <button
+                    type="button"
+                    disabled={isScanning}
+                    onClick={() => runScan(url, 'full')}
+                    className="text-[11px] text-slate-400 hover:text-amber-300 disabled:opacity-40 font-medium"
+                    title="Re-inspect every release in the catalog from scratch"
+                  >
+                    Full Re-scan
                   </button>
                 </div>
               </div>
